@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twingo · Temperatura motor (ELM327 · línea K)</title>
+<style>
+  :root{
+    --bg:#0f1216; --panel:#171b21; --line:#262c35; --txt:#e6e9ee; --mut:#8a94a3;
+    --acc:#f5b301; --ok:#3ecf8e; --warn:#ff9f43; --bad:#ff5d5d; --cold:#4aa3ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+  header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header .sub{color:var(--mut);font-size:13px}
+  #status{margin-left:auto;font-size:13px;padding:4px 10px;border-radius:99px;background:#222;color:var(--mut)}
+  #status.ok{background:#12352a;color:var(--ok)} #status.err{background:#3a1717;color:var(--bad)} #status.busy{background:#3a2e10;color:var(--acc)}
+  main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:16px;padding:16px;max-width:1300px;margin:auto}
+  @media(max-width:860px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px;font-weight:600}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  label{font-size:13px;color:var(--mut)}
+  select,input{background:#0d1014;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit}
+  input[type=number]{width:80px}
+  button{background:#232a33;color:var(--txt);border:1px solid #333c47;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--acc)}
+  button.pri{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}
+  button.stop{background:#4a1d1d;border-color:#6b2a2a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .gauge{display:flex;flex-direction:column;align-items:center}
+  #temp{font-size:64px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  #tempUnit{font-size:22px;color:var(--mut)}
+  #tempInfo{color:var(--mut);font-size:13px;min-height:18px}
+  canvas{width:100%;height:220px;display:block;background:#0d1014;border-radius:8px;border:1px solid var(--line)}
+  #log{height:260px;overflow:auto;background:#0b0d10;border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+  #log .tx{color:var(--acc)} #log .rx{color:#9fd3ff} #log .er{color:var(--bad)} #log .in{color:var(--mut)}
+  .hint{font-size:12.5px;color:var(--mut);margin:6px 0 0}
+  .hint b{color:var(--txt)}
+  .mode-box{border-top:1px dashed var(--line);margin-top:10px;padding-top:10px}
+  #bytes{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;font:12px ui-monospace,Consolas,monospace}
+  #bytes span{padding:4px 6px;border:1px solid var(--line);border-radius:6px;cursor:pointer;text-align:center;min-width:44px}
+  #bytes span small{display:block;color:var(--mut);font-size:10px}
+  #bytes span.chg{border-color:var(--warn);color:var(--warn)}
+  #bytes span.sel{background:var(--acc);color:#111;border-color:var(--acc)}
+  #bytes span.sel small{color:#333}
+  #scanRes{font:12px ui-monospace,Consolas,monospace;color:var(--mut);margin-top:6px;max-height:140px;overflow:auto}
+  .grid2{display:grid;grid-template-columns:1fr;gap:16px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Twingo Ph1 · Sirius 32 (calculador 120) · Temperatura motor</h1>
+    <div class="sub">ELM327 → toma OBD pin 7 (HK / línea K) → calculador de inyección 120 pin B4</div>
+  </div>
+  <span id="status">Desconectado</span>
+</header>
+
+<main>
+  <section class="grid2">
+    <div class="card">
+      <h2>1 · Conexión con el ELM327</h2>
+      <div class="row">
+        <button id="btnBle" class="pri">Bluetooth LE</button>
+        <button id="btnSerial">Bluetooth clásico / COM</button>
+        <button id="btnDemo">Demo</button>
+        <button id="btnDisc" class="stop" disabled>Desconectar</button>
+      </div>
+      <p class="hint"><b>Bluetooth LE</b>: adaptadores BLE (Chrome en Android, Windows, macOS).<br>
+        <b>Bluetooth clásico</b>: la mayoría de ELM327 genéricos (contraseña 1234 / 0000). Emparéjalo primero en Windows y elige su puerto COM (Chrome/Edge de escritorio).</p>
+    </div>
+
+    <div class="card">
+      <h2>2 · Comunicación con el calculador 120</h2>
+      <div class="row">
+        <label>Modo</label>
+        <select id="mode">
+          <option value="obd">EOBD estándar (PID 05)</option>
+          <option value="kwp">Renault KWP2000 directo</option>
+        </select>
+      </div>
+      <div id="obdBox" class="mode-box">
+        <div class="row">
+          <label>Protocolo K</label>
+          <select id="proto">
+            <option value="5">5 · ISO 14230 KWP inicio rápido</option>
+            <option value="4">4 · ISO 14230 KWP 5 baudios</option>
+            <option value="3">3 · ISO 9141-2</option>
+            <option value="0">0 · Automático</option>
+          </select>
+        </div>
+        <p class="hint">Pide el PID estándar 01 05 (refrigerante, A−40 °C). Funciona si el Sirius 32 es EOBD (motores D4F/D7F de 2001 en adelante).</p>
+      </div>
+      <div id="kwpBox" class="mode-box" hidden>
+        <div class="row">
+          <label>Dirección ECU</label><input id="ecuAddr" value="10" maxlength="2" style="width:56px">
+          <label>Sesión</label><input id="session" value="10C0" style="width:70px">
+          <label>LID</label><input id="lid" value="01" maxlength="2" style="width:56px">
+        </div>
+        <div class="row">
+          <label>Byte</label><input id="kByte" type="number" value="2" min="0">
+          <label>°C = X ×</label><input id="kMul" type="number" value="1" step="any">
+          <label>+</label><input id="kAdd" type="number" value="-40" step="any">
+        </div>
+        <div class="row">
+          <button id="btnScan" disabled>Explorar LIDs (21 xx)</button>
+        </div>
+        <div id="scanRes"></div>
+        <div id="bytes"></div>
+        <p class="hint">Diálogo Renault: cabecera <b>81 10 F1</b>, inicio rápido, sesión <b>10 C0</b>, lectura <b>21 LID</b>. Los bytes que cambian se marcan en naranja: con el motor calentándose, toca el que sube para usarlo como temperatura (byte 0 = 61).</p>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label>Intervalo (ms)</label><input id="interval" type="number" value="500" min="100" step="100">
+        <button id="btnStart" class="pri" disabled>Iniciar lectura</button>
+        <button id="btnStop" class="stop" disabled>Parar</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Comando manual</h2>
+      <div class="row">
+        <input id="cmd" placeholder="p. ej. ATRV, 0105, 2101" style="flex:1">
+        <button id="btnSend" disabled>Enviar</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="card gauge">
+      <h2 style="align-self:flex-start">Temperatura del refrigerante</h2>
+      <svg viewBox="0 0 220 130" width="280">
+        <path d="M20 115 A90 90 0 0 1 200 115" fill="none" stroke="#262c35" stroke-width="16" stroke-linecap="round"/>
+        <path id="arc" d="M20 115 A90 90 0 0 1 200 115" fill="none" stroke="#4aa3ff" stroke-width="16" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
+        <text x="20" y="128" fill="#8a94a3" font-size="10" text-anchor="middle">-40</text>
+        <text x="200" y="128" fill="#8a94a3" font-size="10" text-anchor="middle">130</text>
+      </svg>
+      <div style="margin-top:-46px"><span id="temp">--</span><span id="tempUnit"> °C</span></div>
+      <div id="tempInfo"></div>
+    </div>
+    <div class="card">
+      <h2>Histórico <button id="btnCsv" style="float:right;padding:3px 8px;font-size:12px">CSV</button></h2>
+      <canvas id="chart"></canvas>
+    </div>
+    <div class="card">
+      <h2>Registro <button id="btnClr" style="float:right;padding:3px 8px;font-size:12px">Limpiar</button></h2>
+      <div id="log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------------- registro ---------------- */
+function log(msg, cls = 'in') {
+  const el = $('log');
+  const d = document.createElement('div');
+  d.className = cls;
+  d.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+  el.appendChild(d);
+  while (el.childNodes.length > 600) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+function setStatus(t, cls = '') { const s = $('status'); s.textContent = t; s.className = cls; }
+
+/* ---------------- transportes ---------------- */
+const BLE_PROFILES = [
+  { svc: '0000fff0-0000-1000-8000-00805f9b34fb', rx: '0000fff1-0000-1000-8000-00805f9b34fb', tx: '0000fff2-0000-1000-8000-00805f9b34fb' },
+  { svc: '0000ffe0-0000-1000-8000-00805f9b34fb', rx: '0000ffe1-0000-1000-8000-00805f9b34fb', tx: '0000ffe1-0000-1000-8000-00805f9b34fb' },
+  { svc: '000018f0-0000-1000-8000-00805f9b34fb', rx: '00002af0-0000-1000-8000-00805f9b34fb', tx: '00002af1-0000-1000-8000-00805f9b34fb' },
+  { svc: 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', rx: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f', tx: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f' },
+];
+
+class BleTransport {
+  async connect(onData, onClose) {
+    if (!navigator.bluetooth) throw new Error('Este navegador no soporta Web Bluetooth (usa Chrome/Edge, en https o archivo local).');
+    this.dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_PROFILES.map(p => p.svc) });
+    this.dev.addEventListener('gattserverdisconnected', onClose);
+    const gatt = await this.dev.gatt.connect();
+    for (const p of BLE_PROFILES) {
+      try {
+        const svc = await gatt.getPrimaryService(p.svc);
+        this.rx = await svc.getCharacteristic(p.rx);
+        this.tx = await svc.getCharacteristic(p.tx);
+        break;
+      } catch (e) { this.rx = this.tx = null; }
+    }
+    if (!this.rx) throw new Error('No se encontró un servicio serie BLE conocido. ¿Es un ELM327 de Bluetooth clásico? Usa el botón "Bluetooth clásico / COM".');
+    const dec = new TextDecoder();
+    this.rx.addEventListener('characteristicvaluechanged', e => onData(dec.decode(e.target.value)));
+    await this.rx.startNotifications();
+    this.noResp = this.tx.properties.writeWithoutResponse;
+    return this.dev.name || 'BLE';
+  }
+  async write(str) {
+    const data = new TextEncoder().encode(str);
+    for (let i = 0; i < data.length; i += 20) {
+      const chunk = data.slice(i, i + 20);
+      if (this.noResp) await this.tx.writeValueWithoutResponse(chunk); else await this.tx.writeValueWithResponse(chunk);
+    }
+  }
+  async close() { try { this.dev?.gatt?.disconnect(); } catch {} }
+}
+
+class SerialTransport {
+  async connect(onData, onClose) {
+    if (!navigator.serial) throw new Error('Este navegador no soporta Web Serial (usa Chrome o Edge de escritorio).');
+    try {
+      this.port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: ['00001101-0000-1000-8000-00805f9b34fb'] });
+    } catch (e) {
+      if (e.name === 'NotFoundError') throw e;
+      this.port = await navigator.serial.requestPort();
+    }
+    await this.port.open({ baudRate: 38400 });
+    this.onClose = onClose;
+    this.writer = this.port.writable.getWriter();
+    this.reading = true;
+    (async () => {
+      const dec = new TextDecoder();
+      while (this.reading && this.port.readable) {
+        this.reader = this.port.readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await this.reader.read();
+            if (done) break;
+            onData(dec.decode(value, { stream: true }));
+          }
+        } catch (e) { log('Lectura serie: ' + e.message, 'er'); break; }
+        finally { this.reader.releaseLock(); }
+      }
+      if (this.reading) onClose();
+    })();
+    const info = this.port.getInfo();
+    return info.bluetoothServiceClassId ? 'Bluetooth SPP' : 'Puerto serie';
+  }
+  async write(str) { await this.writer.write(new TextEncoder().encode(str)); }
+  async close() {
+    this.reading = false;
+    try { await this.reader?.cancel(); } catch {}
+    try { this.writer?.releaseLock(); } catch {}
+    try { await this.port?.close(); } catch {}
+  }
+}
+
+/* Simulador: responde como un ELM327 + Sirius 32 para probar la interfaz */
+class DemoTransport {
+  async connect(onData) { this.onData = onData; this.t0 = Date.now(); return 'Simulador'; }
+  temp() { return Math.min(92, 18 + (Date.now() - this.t0) / 1000 * 1.2) + Math.random() * 0.8; }
+  async write(str) {
+    const c = str.trim().toUpperCase().replace(/\s+/g, '');
+    let r = 'OK';
+    const t = Math.round(this.temp() + 40), h = n => n.toString(16).toUpperCase().padStart(2, '0');
+    if (c === 'ATZ') r = '\r\rELM327 v1.5';
+    else if (c === 'ATI') r = 'ELM327 v1.5';
+    else if (c === 'ATRV') r = '12.6V';
+    else if (c === 'ATFI') r = 'BUS INIT: ...OK';
+    else if (c === '0100') r = '41 00 BE 1F B8 10';
+    else if (c === '0105') r = '41 05 ' + h(t);
+    else if (c.startsWith('10')) r = '50 ' + c.slice(2, 4);
+    else if (c === '2101') r = `61 01 ${h(t)} ${h(Math.round(this.temp() / 3 + 40))} 5A 00 ${h(Math.floor(Math.random() * 256))} 03 E8`;
+    else if (c.startsWith('21')) r = '7F 21 12';
+    else if (!c.startsWith('AT')) r = 'NO DATA';
+    setTimeout(() => this.onData(r + '\r\r>'), 60);
+  }
+  async close() {}
+}
+
+/* ---------------- ELM327 ---------------- */
+class Elm {
+  constructor(t) { this.t = t; this.buf = ''; this.wait = null; this.q = Promise.resolve(); }
+  feed(s) {
+    this.buf += s;
+    const i = this.buf.indexOf('>');
+    if (i >= 0 && this.wait) {
+      const resp = this.buf.slice(0, i); this.buf = this.buf.slice(i + 1);
+      const w = this.wait; this.wait = null; w(resp);
+    } else if (i >= 0) this.buf = this.buf.slice(i + 1);
+  }
+  send(cmd, timeout = 3000, quiet = false) {
+    const job = this.q.then(async () => {
+      this.buf = '';
+      if (!quiet) log('> ' + cmd, 'tx');
+      const p = new Promise((res, rej) => {
+        this.wait = res;
+        setTimeout(() => { if (this.wait === res) { this.wait = null; rej(new Error('Sin respuesta (timeout) a ' + cmd)); } }, timeout);
+      });
+      await this.t.write(cmd + '\r');
+      const raw = await p;
+      const lines = raw.split(/[\r\n]+/).map(l => l.trim())
+        .filter(l => l && l.replace(/\s/g, '').toUpperCase() !== cmd.replace(/\s/g, '').toUpperCase());
+      if (!quiet) log('< ' + (lines.join(' | ') || '(vacío)'), 'rx');
+      return lines;
+    });
+    this.q = job.catch(() => {});
+    return job;
+  }
+}
+const ERR_RE = /NO DATA|UNABLE TO CONNECT|BUS INIT:.*ERROR|BUS ERROR|CAN ERROR|STOPPED|^\?$|FB ERROR|DATA ERROR|<RX ERROR|BUFFER FULL/i;
+function respError(lines) { return lines.find(l => ERR_RE.test(l)); }
+function hexBytes(lines) {
+  const out = [];
+  for (const l of lines) {
+    if (/^[0-9A-F]{2}( ?[0-9A-F]{2})*$/i.test(l)) out.push(...l.replace(/\s/g, '').match(/../g).map(x => parseInt(x, 16)));
+  }
+  return out;
+}
+const hx = n => n.toString(16).toUpperCase().padStart(2, '0');
+
+/* ---------------- estado ---------------- */
+let transport = null, elm = null, running = false, ready = false;
+const history = [];
+let prevKwp = null;
+
+function ui() {
+  const con = !!elm;
+  $('btnBle').disabled = $('btnSerial').disabled = $('btnDemo').disabled = con;
+  $('btnDisc').disabled = !con;
+  $('btnStart').disabled = !con || running;
+  $('btnStop').disabled = !running;
+  $('btnSend').disabled = !con || running;
+  $('btnScan').disabled = !con || running;
+  $('mode').disabled = $('proto').disabled = running;
+}
+
+async function connect(T) {
+  try {
+    setStatus('Conectando…', 'busy');
+    transport = new T();
+    const name = await transport.connect(s => elm && elm.feed(s), onDisconnected);
+    elm = new Elm(transport);
+    log('Conectado a ' + name);
+    ui();
+    const id = await elm.send('ATZ', 5000);
+    await elm.send('ATE0'); await elm.send('ATL0'); await elm.send('ATS1'); await elm.send('ATH0');
+    const v = await elm.send('ATRV');
+    setStatus('ELM327 listo · ' + (id.find(l => /ELM/i.test(l)) || '') + ' · ' + (v[0] || ''), 'ok');
+  } catch (e) {
+    log(e.message, 'er'); setStatus('Error de conexión', 'err');
+    await disconnect();
+  }
+}
+function onDisconnected() { if (elm) { log('El adaptador se ha desconectado', 'er'); disconnect(); } }
+async function disconnect() {
+  running = false; ready = false;
+  const t = transport; transport = null; elm = null;
+  if (t) await t.close();
+  setStatus('Desconectado'); ui();
+}
+
+/* ---------------- inicialización hacia el calculador ---------------- */
+async function initEcu() {
+  ready = false;
+  const mode = $('mode').value;
+  await elm.send('ATPC', 2000).catch(() => {});            // cierra sesión anterior
+  await elm.send('ATE0'); await elm.send('ATS1'); await elm.send('ATH0');
+  await elm.send('ATAT1'); await elm.send('ATST FF');
+
+  if (mode === 'obd') {
+    const p = $('proto').value;
+    await elm.send('ATSP' + p);
+    setStatus('Iniciando línea K (pin 7)…', 'busy');
+    const r = await elm.send('0100', 15000);
+    const err = respError(r);
+    if (err || !hexBytes(r).length) throw new Error('El calculador no responde al modo EOBD: ' + (err || r.join(' ')) + '. Prueba otro protocolo o el modo "Renault KWP2000 directo".');
+    const proto = await elm.send('ATDP');
+    log('Protocolo: ' + proto.join(' '));
+  } else {
+    const a = $('ecuAddr').value.trim().toUpperCase().padStart(2, '0');
+    if (!/^[0-9A-F]{2}$/.test(a)) throw new Error('Dirección ECU no válida');
+    await elm.send('ATSP5');
+    await elm.send(`ATSH 81 ${a} F1`);
+    const wm = await elm.send(`ATWM 81 ${a} F1 3E`);
+    if (wm.includes('?')) log('El adaptador no acepta ATWM (clon limitado): habrá que leer a menudo para mantener la sesión', 'er');
+    setStatus('Inicio rápido KWP2000…', 'busy');
+    const fi = await elm.send('ATFI', 8000).catch(e => [e.message]);
+    if (respError(fi) || fi.includes('?')) log('ATFI no disponible o fallido; se intentará iniciar con la petición de sesión', 'er');
+    const ses = $('session').value.replace(/\s/g, '').toUpperCase();
+    let r = await elm.send(ses, 8000);
+    let b = hexBytes(r);
+    if (b[0] !== 0x50) {
+      log('Sesión ' + ses + ' rechazada, probando 10 81', 'er');
+      r = await elm.send('1081', 8000); b = hexBytes(r);
+      if (b[0] !== 0x50) throw new Error('El calculador no abre sesión KWP2000: ' + r.join(' '));
+    }
+    log('Sesión de diagnóstico abierta con el calculador 0x' + a);
+  }
+  ready = true;
+  setStatus('Conectado al calculador 120', 'ok');
+}
+
+/* ---------------- lectura ---------------- */
+async function readTemp() {
+  if ($('mode').value === 'obd') {
+    const r = await elm.send('0105', 4000, true);
+    const err = respError(r); if (err) throw new Error(err);
+    const b = hexBytes(r);
+    const i = b.findIndex((x, k) => x === 0x41 && b[k + 1] === 0x05);
+    if (i < 0 || b[i + 2] === undefined) throw new Error('Respuesta inesperada: ' + r.join(' '));
+    return { t: b[i + 2] - 40, raw: '41 05 ' + hx(b[i + 2]) };
+  } else {
+    const lid = $('lid').value.trim().toUpperCase().padStart(2, '0');
+    const r = await elm.send('21' + lid, 4000, true);
+    const err = respError(r); if (err) throw new Error(err);
+    const b = hexBytes(r);
+    if (b[0] === 0x7F) throw new Error('Respuesta negativa 7F ' + b.slice(1).map(hx).join(' '));
+    if (b[0] !== 0x61) throw new Error('Respuesta inesperada: ' + r.join(' '));
+    showBytes(b);
+    const k = +$('kByte').value;
+    if (b[k] === undefined) return { t: null, raw: b.map(hx).join(' ') };
+    return { t: b[k] * +$('kMul').value + +$('kAdd').value, raw: `byte ${k} = ${hx(b[k])} (${b[k]})` };
+  }
+}
+
+async function loop() {
+  running = true; ui();
+  let fails = 0;
+  try {
+    if (!ready) await initEcu();
+    while (running && elm) {
+      const t0 = performance.now();
+      try {
+        const { t, raw } = await readTemp();
+        fails = 0;
+        if (t !== null) showTemp(t, raw);
+      } catch (e) {
+        fails++;
+        log('Lectura: ' + e.message, 'er');
+        if (fails >= 3 && running) {
+          log('Reiniciando comunicación con el calculador…', 'er');
+          ready = false;
+          try { await initEcu(); fails = 0; } catch (e2) { log(e2.message, 'er'); await sleep(2000); }
+        }
+      }
+      const wait = Math.max(0, +$('interval').value - (performance.now() - t0));
+      await sleep(wait);
+    }
+  } catch (e) {
+    log(e.message, 'er'); setStatus('Sin comunicación con el calculador', 'err');
+  }
+  running = false; ui();
+}
+
+/* ---------------- exploración KWP ---------------- */
+async function scan() {
+  running = true; ui();
+  const found = [];
+  try {
+    if (!ready || $('mode').value !== 'kwp') { $('mode').value = 'kwp'; modeChanged(); await initEcu(); }
+    const box = $('scanRes'); box.textContent = 'Explorando…';
+    for (let i = 1; i < 256 && running; i++) {
+      const lid = hx(i);
+      let r;
+      try { r = await elm.send('21' + lid, 3000, true); } catch { continue; }
+      const b = hexBytes(r);
+      if (b[0] === 0x61) {
+        found.push(lid);
+        log(`21 ${lid} → ${b.map(hx).join(' ')}`, 'rx');
+      }
+      box.textContent = `Explorando 21 ${lid}…  encontrados: ${found.join(', ') || '—'}`;
+      if (i % 20 === 0) await elm.send('3E', 2000, true).catch(() => {});
+    }
+    box.textContent = 'LIDs que responden: ' + (found.join(', ') || 'ninguno') + (found.length ? '  → escribe uno en "LID" e inicia la lectura' : '');
+  } catch (e) { log(e.message, 'er'); }
+  running = false; ui();
+}
+
+function showBytes(b) {
+  const box = $('bytes'); box.innerHTML = '';
+  const sel = +$('kByte').value;
+  b.forEach((v, i) => {
+    const s = document.createElement('span');
+    s.innerHTML = `${hx(v)}<small>#${i} · ${v - 40}°</small>`;
+    if (prevKwp && prevKwp[i] !== undefined && prevKwp[i] !== v) s.classList.add('chg');
+    if (i === sel) s.classList.add('sel');
+    s.title = `byte ${i}: ${v} (si es temperatura: ${v - 40} °C)`;
+    s.onclick = () => { $('kByte').value = i; $('kMul').value = 1; $('kAdd').value = -40; showBytes(b); };
+    box.appendChild(s);
+  });
+  prevKwp = b;
+}
+
+/* ---------------- visualización ---------------- */
+function showTemp(t, raw) {
+  $('temp').textContent = t.toFixed(Number.isInteger(t) ? 0 : 1);
+  const f = Math.max(0, Math.min(1, (t + 40) / 170));
+  const col = t < 60 ? 'var(--cold)' : t < 100 ? 'var(--ok)' : t < 108 ? 'var(--warn)' : 'var(--bad)';
+  $('arc').setAttribute('stroke-dasharray', `${f * 100} 100`);
+  $('arc').style.stroke = col; $('temp').style.color = col;
+  $('tempInfo').textContent = raw + ' · ' + new Date().toLocaleTimeString();
+  history.push({ ts: Date.now(), t });
+  if (history.length > 7200) history.shift();
+  drawChart();
+}
+
+function drawChart() {
+  const c = $('chart'), dpr = devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const pad = { l: 34, r: 8, t: 8, b: 20 };
+  const span = 10 * 60 * 1000, now = Date.now();
+  const pts = history.filter(p => p.ts > now - span);
+  let lo = 0, hi = 110;
+  pts.forEach(p => { lo = Math.min(lo, p.t); hi = Math.max(hi, p.t); });
+  const X = ts => pad.l + (ts - (now - span)) / span * (w - pad.l - pad.r);
+  const Y = v => h - pad.b - (v - lo) / (hi - lo) * (h - pad.t - pad.b);
+  g.font = '10px system-ui'; g.fillStyle = '#8a94a3'; g.strokeStyle = '#262c35'; g.lineWidth = 1;
+  for (let v = Math.ceil(lo / 20) * 20; v <= hi; v += 20) {
+    g.beginPath(); g.moveTo(pad.l, Y(v)); g.lineTo(w - pad.r, Y(v)); g.stroke();
+    g.fillText(v + '°', 4, Y(v) + 3);
+  }
+  for (let m = 0; m <= 10; m += 2) g.fillText(m ? `-${m} min` : 'ahora', X(now - m * 60000) - (m ? 16 : 24), h - 5);
+  if (pts.length < 2) return;
+  g.strokeStyle = '#f5b301'; g.lineWidth = 2; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(X(p.ts), Y(p.t)) : g.moveTo(X(p.ts), Y(p.t)));
+  g.stroke();
+}
+
+/* ---------------- eventos ---------------- */
+function modeChanged() {
+  const k = $('mode').value === 'kwp';
+  $('kwpBox').hidden = !k; $('obdBox').hidden = k; ready = false;
+}
+$('mode').onchange = modeChanged;
+$('proto').onchange = () => { ready = false; };
+['ecuAddr', 'session'].forEach(id => $(id).onchange = () => { ready = false; });
+$('lid').onchange = () => { prevKwp = null; };
+$('btnBle').onclick = () => connect(BleTransport);
+$('btnSerial').onclick = () => connect(SerialTransport);
+$('btnDemo').onclick = () => connect(DemoTransport);
+$('btnDisc').onclick = disconnect;
+$('btnStart').onclick = loop;
+$('btnStop').onclick = () => { running = false; };
+$('btnScan').onclick = scan;
+$('btnSend').onclick = async () => {
+  const c = $('cmd').value.trim(); if (!c) return;
+  try { await elm.send(c, 10000); } catch (e) { log(e.message, 'er'); }
+};
+$('cmd').onkeydown = e => { if (e.key === 'Enter' && !$('btnSend').disabled) $('btnSend').click(); };
+$('btnClr').onclick = () => { $('log').innerHTML = ''; };
+$('btnCsv').onclick = () => {
+  const csv = 'hora,temperatura_C\n' + history.map(p => new Date(p.ts).toISOString() + ',' + p.t).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'twingo_temperatura.csv'; a.click();
+};
+addEventListener('resize', drawChart);
+ui(); drawChart();
+if (!navigator.bluetooth) log('Aviso: Web Bluetooth no disponible en este navegador/contexto.', 'er');
+if (!navigator.serial) log('Aviso: Web Serial no disponible (solo Chrome/Edge de escritorio).', 'er');
+</script>
+</body>
+</html>
