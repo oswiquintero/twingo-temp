@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Twingo · Temperatura motor (ELM327 · línea K)</title>
+<title>Twingo · Temperatura motor (ELM327 · SIM32)</title>
 <style>
   :root{
     --bg:#0f1216; --panel:#171b21; --line:#262c35; --txt:#e6e9ee; --mut:#8a94a3;
@@ -52,8 +52,8 @@
 <body>
 <header>
   <div>
-    <h1>Twingo Ph1 · Sirius 32 (calculador 120) · Temperatura motor</h1>
-    <div class="sub">ELM327 → toma OBD pin 7 (HK / línea K) → calculador de inyección 120 pin B4</div>
+    <h1>Twingo Ph1 · Siemens SIM32 (calculador 120) · Temperatura motor</h1>
+    <div class="sub">ELM327 → toma OBD: pin 7 (HK, línea K → 120 pin B4) o pines 6/14 (CAN H/L → 120 pines A3/A4)</div>
   </div>
   <span id="status">Desconectado</span>
 </header>
@@ -78,24 +78,45 @@
         <label>Modo</label>
         <select id="mode">
           <option value="obd">EOBD estándar (PID 05)</option>
-          <option value="kwp">Renault KWP2000 directo</option>
+          <option value="kwp">Renault directo (10 C0 · 21 xx)</option>
         </select>
       </div>
       <div id="obdBox" class="mode-box">
         <div class="row">
-          <label>Protocolo K</label>
+          <label>Protocolo</label>
           <select id="proto">
-            <option value="5">5 · ISO 14230 KWP inicio rápido</option>
-            <option value="4">4 · ISO 14230 KWP 5 baudios</option>
-            <option value="3">3 · ISO 9141-2</option>
-            <option value="0">0 · Automático</option>
+            <optgroup label="CAN · pines 6 y 14">
+              <option value="6">6 · CAN 11 bits 500 kbit/s</option>
+              <option value="7">7 · CAN 29 bits 500 kbit/s</option>
+              <option value="8">8 · CAN 11 bits 250 kbit/s</option>
+              <option value="9">9 · CAN 29 bits 250 kbit/s</option>
+            </optgroup>
+            <optgroup label="Línea K · pin 7">
+              <option value="5">5 · ISO 14230 KWP inicio rápido</option>
+              <option value="4">4 · ISO 14230 KWP 5 baudios</option>
+              <option value="3">3 · ISO 9141-2</option>
+            </optgroup>
+            <option value="0">0 · Automático (prueba todos)</option>
           </select>
         </div>
-        <p class="hint">Pide el PID estándar 01 05 (refrigerante, A−40 °C). Funciona si el Sirius 32 es EOBD (motores D4F/D7F de 2001 en adelante).</p>
+        <p class="hint">Pide el PID estándar 01 05 (refrigerante, A−40 °C). Funciona si el SIM32 responde a EOBD. Prueba primero CAN (6) y, si no responde, la línea K (5, 4, 3).</p>
       </div>
       <div id="kwpBox" class="mode-box" hidden>
         <div class="row">
-          <label>Dirección ECU</label><input id="ecuAddr" value="10" maxlength="2" style="width:56px">
+          <label>Bus</label>
+          <select id="bus">
+            <option value="can">CAN (pines 6/14)</option>
+            <option value="k">Línea K (pin 7)</option>
+          </select>
+        </div>
+        <div class="row" id="kRow" hidden>
+          <label>Dirección ECU (K)</label><input id="ecuAddr" value="10" maxlength="2" style="width:56px">
+        </div>
+        <div class="row" id="canRow">
+          <label>ID petición</label><input id="canTx" value="7E0" maxlength="8" style="width:80px">
+          <label>ID respuesta</label><input id="canRx" value="7E8" maxlength="8" style="width:80px">
+        </div>
+        <div class="row">
           <label>Sesión</label><input id="session" value="10C0" style="width:70px">
           <label>LID</label><input id="lid" value="01" maxlength="2" style="width:56px">
         </div>
@@ -109,7 +130,7 @@
         </div>
         <div id="scanRes"></div>
         <div id="bytes"></div>
-        <p class="hint">Diálogo Renault: cabecera <b>81 10 F1</b>, inicio rápido, sesión <b>10 C0</b>, lectura <b>21 LID</b>. Los bytes que cambian se marcan en naranja: con el motor calentándose, toca el que sube para usarlo como temperatura (byte 0 = 61).</p>
+        <p class="hint">Diálogo Renault: sesión <b>10 C0</b> y lectura <b>21 LID</b>, por CAN (7E0 → 7E8) o por línea K (cabecera <b>81 10 F1</b>, inicio rápido). Los bytes que cambian se marcan en naranja: con el motor calentándose, toca el que sube para usarlo como temperatura (byte 0 = 61).</p>
       </div>
       <div class="row" style="margin-top:10px">
         <label>Intervalo (ms)</label><input id="interval" type="number" value="500" min="100" step="100">
@@ -246,7 +267,7 @@ class SerialTransport {
   }
 }
 
-/* Simulador: responde como un ELM327 + Sirius 32 para probar la interfaz */
+/* Simulador: responde como un ELM327 + SIM32 para probar la interfaz */
 class DemoTransport {
   async connect(onData) { this.onData = onData; this.t0 = Date.now(); return 'Simulador'; }
   temp() { return Math.min(92, 18 + (Date.now() - this.t0) / 1000 * 1.2) + Math.random() * 0.8; }
@@ -303,7 +324,9 @@ const ERR_RE = /NO DATA|UNABLE TO CONNECT|BUS INIT:.*ERROR|BUS ERROR|CAN ERROR|S
 function respError(lines) { return lines.find(l => ERR_RE.test(l)); }
 function hexBytes(lines) {
   const out = [];
-  for (const l of lines) {
+  for (let l of lines) {
+    if (/^[0-9A-F]{3}$/i.test(l)) continue;                 // longitud de trama múltiple CAN
+    l = l.replace(/^[0-9A-F]:\s*/i, '');                   // índice de trama múltiple CAN "0: "
     if (/^[0-9A-F]{2}( ?[0-9A-F]{2})*$/i.test(l)) out.push(...l.replace(/\s/g, '').match(/../g).map(x => parseInt(x, 16)));
   }
   return out;
@@ -323,7 +346,7 @@ function ui() {
   $('btnStop').disabled = !running;
   $('btnSend').disabled = !con || running;
   $('btnScan').disabled = !con || running;
-  $('mode').disabled = $('proto').disabled = running;
+  $('mode').disabled = $('proto').disabled = $('bus').disabled = running;
 }
 
 async function connect(T) {
@@ -356,37 +379,52 @@ async function initEcu() {
   ready = false;
   const mode = $('mode').value;
   await elm.send('ATPC', 2000).catch(() => {});            // cierra sesión anterior
-  await elm.send('ATE0'); await elm.send('ATS1'); await elm.send('ATH0');
+  await elm.send('ATD');                                      // borra cabeceras/filtros de pruebas anteriores
+  await elm.send('ATE0'); await elm.send('ATL0'); await elm.send('ATS1'); await elm.send('ATH0');
   await elm.send('ATAT1'); await elm.send('ATST FF');
 
   if (mode === 'obd') {
     const p = $('proto').value;
     await elm.send('ATSP' + p);
-    setStatus('Iniciando línea K (pin 7)…', 'busy');
+    setStatus(+p >= 6 ? 'Probando CAN (pines 6/14)…' : p === '0' ? 'Buscando protocolo…' : 'Iniciando línea K (pin 7)…', 'busy');
     const r = await elm.send('0100', 15000);
     const err = respError(r);
-    if (err || !hexBytes(r).length) throw new Error('El calculador no responde al modo EOBD: ' + (err || r.join(' ')) + '. Prueba otro protocolo o el modo "Renault KWP2000 directo".');
+    if (err || !hexBytes(r).length) throw new Error('El calculador no responde al modo EOBD: ' + (err || r.join(' ')) + '. Prueba otro protocolo o el modo "Renault directo".');
     const proto = await elm.send('ATDP');
     log('Protocolo: ' + proto.join(' '));
   } else {
-    const a = $('ecuAddr').value.trim().toUpperCase().padStart(2, '0');
-    if (!/^[0-9A-F]{2}$/.test(a)) throw new Error('Dirección ECU no válida');
-    await elm.send('ATSP5');
-    await elm.send(`ATSH 81 ${a} F1`);
-    const wm = await elm.send(`ATWM 81 ${a} F1 3E`);
-    if (wm.includes('?')) log('El adaptador no acepta ATWM (clon limitado): habrá que leer a menudo para mantener la sesión', 'er');
-    setStatus('Inicio rápido KWP2000…', 'busy');
-    const fi = await elm.send('ATFI', 8000).catch(e => [e.message]);
-    if (respError(fi) || fi.includes('?')) log('ATFI no disponible o fallido; se intentará iniciar con la petición de sesión', 'er');
     const ses = $('session').value.replace(/\s/g, '').toUpperCase();
+    let a;
+    if ($('bus').value === 'can') {
+      const tx = $('canTx').value.trim().toUpperCase(), rx = $('canRx').value.trim().toUpperCase();
+      if (!/^[0-9A-F]{3}$|^[0-9A-F]{8}$/.test(tx) || !/^[0-9A-F]{3}$|^[0-9A-F]{8}$/.test(rx)) throw new Error('IDs CAN no válidos (3 u 8 cifras hex)');
+      a = tx + '→' + rx;
+      await elm.send(tx.length === 3 ? 'ATSP6' : 'ATSP7');
+      await elm.send('ATCAF1');
+      await elm.send('ATSH ' + tx);
+      await elm.send('ATCRA ' + rx);
+      const fc = await elm.send('ATFCSH ' + tx);
+      if (!fc.includes('?')) { await elm.send('ATFCSD 30 00 00'); await elm.send('ATFCSM 1'); }
+      setStatus('Abriendo sesión por CAN…', 'busy');
+    } else {
+      a = $('ecuAddr').value.trim().toUpperCase().padStart(2, '0');
+      if (!/^[0-9A-F]{2}$/.test(a)) throw new Error('Dirección ECU no válida');
+      await elm.send('ATSP5');
+      await elm.send(`ATSH 81 ${a} F1`);
+      const wm = await elm.send(`ATWM 81 ${a} F1 3E`);
+      if (wm.includes('?')) log('El adaptador no acepta ATWM (clon limitado): habrá que leer a menudo para mantener la sesión', 'er');
+      setStatus('Inicio rápido KWP2000…', 'busy');
+      const fi = await elm.send('ATFI', 8000).catch(e => [e.message]);
+      if (respError(fi) || fi.includes('?')) log('ATFI no disponible o fallido; se intentará iniciar con la petición de sesión', 'er');
+    }
     let r = await elm.send(ses, 8000);
     let b = hexBytes(r);
     if (b[0] !== 0x50) {
       log('Sesión ' + ses + ' rechazada, probando 10 81', 'er');
       r = await elm.send('1081', 8000); b = hexBytes(r);
-      if (b[0] !== 0x50) throw new Error('El calculador no abre sesión KWP2000: ' + r.join(' '));
+      if (b[0] !== 0x50) throw new Error('El calculador no abre sesión de diagnóstico: ' + r.join(' '));
     }
-    log('Sesión de diagnóstico abierta con el calculador 0x' + a);
+    log('Sesión de diagnóstico abierta con el calculador ' + a);
   }
   ready = true;
   setStatus('Conectado al calculador 120', 'ok');
@@ -527,7 +565,8 @@ function modeChanged() {
 }
 $('mode').onchange = modeChanged;
 $('proto').onchange = () => { ready = false; };
-['ecuAddr', 'session'].forEach(id => $(id).onchange = () => { ready = false; });
+['ecuAddr', 'session', 'canTx', 'canRx'].forEach(id => $(id).onchange = () => { ready = false; });
+$('bus').onchange = () => { const k = $('bus').value === 'k'; $('kRow').hidden = !k; $('canRow').hidden = k; ready = false; };
 $('lid').onchange = () => { prevKwp = null; };
 $('btnBle').onclick = () => connect(BleTransport);
 $('btnSerial').onclick = () => connect(SerialTransport);
